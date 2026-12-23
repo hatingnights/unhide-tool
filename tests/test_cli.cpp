@@ -72,6 +72,28 @@ void test_numeric_options_parse() {
     assert(opts.scan.collection.pidMax == 1000);
 }
 
+void test_pid_step_defaults_to_four_and_is_overridable() {
+    auto defaults = ParseArgs(0, nullptr);
+    assert(defaults.scan.collection.pidStep == 4);
+
+    const char* args[] = {"--pid-step", "1"};
+    auto argv = MakeArgv(args);
+    auto opts = ParseArgs(2, argv.data());
+    assert(!opts.parseError);
+    assert(opts.scan.collection.pidStep == 1);
+}
+
+void test_threads_option_parses_and_defaults_to_auto() {
+    auto defaults = ParseArgs(0, nullptr);
+    assert(defaults.scan.collection.threads == 0); // 0 = auto
+
+    const char* args[] = {"--threads", "8"};
+    auto argv = MakeArgv(args);
+    auto opts = ParseArgs(2, argv.data());
+    assert(!opts.parseError);
+    assert(opts.scan.collection.threads == 8);
+}
+
 void test_json_path_option() {
     const char* args[] = {"--json", "report.json"};
     auto argv = MakeArgv(args);
@@ -144,6 +166,17 @@ void test_json_rendering_is_well_formed_and_contains_expected_fields() {
     assert(json.find("\"elapsedMs\": 42") != std::string::npos);
 }
 
+void test_json_rendering_includes_channel_diagnostics() {
+    ScanResult result;
+    result.summary.ntQsiOk = false;
+    result.summary.handleTableOk = false;
+
+    std::string json = ToJson(result);
+    assert(json.find("\"ntQsiOk\": false") != std::string::npos);
+    assert(json.find("\"handleTableOk\": false") != std::string::npos);
+    assert(json.find("\"enumProcOk\": true") != std::string::npos);
+}
+
 void test_json_rendering_escapes_quotes_and_backslashes_in_names() {
     ScanResult result;
     NamedHit hit;
@@ -163,12 +196,15 @@ int main() {
     test_version_flag();
     test_no_pause_and_skip_bruteforce();
     test_numeric_options_parse();
+    test_pid_step_defaults_to_four_and_is_overridable();
+    test_threads_option_parses_and_defaults_to_auto();
     test_json_path_option();
     test_unknown_flag_is_a_parse_error();
     test_option_missing_its_value_is_a_parse_error();
     test_option_with_non_numeric_value_is_a_parse_error();
     test_reason_labels_are_all_distinct_and_non_empty();
     test_json_rendering_is_well_formed_and_contains_expected_fields();
+    test_json_rendering_includes_channel_diagnostics();
     test_json_rendering_escapes_quotes_and_backslashes_in_names();
     std::printf("All CLI tests passed.\n");
     return 0;

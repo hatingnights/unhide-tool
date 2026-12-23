@@ -34,6 +34,14 @@ struct CollectionDiagnostics {
 struct CollectionOptions {
     Pid pidMin = 8;
     Pid pidMax = 65535;
+    // Windows NT allocates process (and thread) IDs as multiples of 4, so
+    // stepping by 4 still covers every PID that can actually exist while
+    // skipping three out of every four OpenProcess calls that could only
+    // ever fail. Override to 1 to brute-force every integer regardless.
+    Pid pidStep = 4;
+    // Worker threads for the bruteforce sweep. 0 = auto (hardware
+    // concurrency, capped to a sane maximum).
+    unsigned threads = 0;
     bool skipBruteforce = false;
 };
 

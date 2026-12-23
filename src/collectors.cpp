@@ -1,9 +1,16 @@
 #include "collectors.hpp"
+#include "pid_range.hpp"
 
+#ifndef NOMINMAX
+#define NOMINMAX // windows.h's min/max macros collide with std::min/std::max
+#endif
 #include <windows.h>
 #include <psapi.h>
 #include <tlhelp32.h>
 #include <winternl.h>
+
+#include <algorithm>
+#include <thread>
 
 #pragma comment(lib, "psapi.lib")
 #pragma comment(lib, "user32.lib")
@@ -97,22 +104,25 @@ std::string QueryProcessImageBaseName(HANDLE process) {
     return NarrowUtf8(ToBaseNameW(buf));
 }
 
-bool QueryViaEnumProcesses(std::set<Pid>& outPids, std::map<Pid, std::string>& outNames) {
+// Deliberately does NOT resolve names here. EnumProcesses only returns raw
+// PIDs, so the original tool opened a handle and called
+// QueryFullProcessImageNameW for every single one of them, on every one of
+// the four enumeration sweeps a scan does (two per pass x two passes) -
+// hundreds of wasted OpenProcess calls on a typical system, since
+// QueryViaToolhelp and QueryViaNtQsi both already receive the executable
+// name as part of their normal output, at no extra syscall cost at all.
+// This was measured to be the dominant cost of a scan - far more than the
+// PID-bruteforce channel. Names are only ever resolved lazily, for the
+// (normally zero) PIDs that actually end up being reported as a hit - see
+// ResolveProcessName()'s live fallback.
+bool QueryViaEnumProcesses(std::set<Pid>& outPids) {
     DWORD pids[4096];
     DWORD bytesNeeded = 0;
     if (!EnumProcesses(pids, sizeof(pids), &bytesNeeded)) return false;
 
     DWORD count = bytesNeeded / sizeof(DWORD);
     for (DWORD i = 0; i < count; i++) {
-        DWORD pid = pids[i];
-        if (pid == 0) continue;
-        outPids.insert(pid);
-
-        if (HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
-            std::string name = QueryProcessImageBaseName(h);
-            if (!name.empty()) outNames[pid] = std::move(name);
-            CloseHandle(h);
-        }
+        if (pids[i] != 0) outPids.insert(pids[i]);
     }
     return true;
 }
@@ -214,10 +224,42 @@ bool QueryViaWindows(std::set<Pid>& outPids) {
     return EnumWindows(EnumWindowsCallback, reinterpret_cast<LPARAM>(&ctx)) != 0;
 }
 
-void BruteforceLivePids(Pid pidMin, Pid pidMax, std::set<Pid>& outLive) {
-    for (Pid pid = pidMin; pid <= pidMax; pid++) {
-        if (ProcessExists(pid)) outLive.insert(pid);
+unsigned ResolveWorkerCount(unsigned requested, size_t workItems) {
+    unsigned n = requested != 0 ? requested : std::max(1u, std::thread::hardware_concurrency());
+    n = std::min(n, 16u); // sane cap regardless of what the machine reports
+    n = static_cast<unsigned>(std::min<size_t>(n, std::max<size_t>(workItems, 1)));
+    return std::max(1u, n);
+}
+
+void BruteforceLivePids(Pid pidMin, Pid pidMax, Pid pidStep, unsigned requestedThreads, std::set<Pid>& outLive) {
+    std::vector<Pid> candidates = PidRange(pidMin, pidMax, pidStep);
+    if (candidates.empty()) return;
+
+    unsigned workerCount = ResolveWorkerCount(requestedThreads, candidates.size());
+
+    // Each worker only ever writes to its own slot - no shared mutable
+    // state, no locking needed. ProcessExists() itself only reads process
+    // state through independent handles, so it's safe to call concurrently.
+    std::vector<std::vector<Pid>> perWorker(workerCount);
+    std::vector<std::thread> workers;
+    workers.reserve(workerCount);
+
+    size_t chunk = (candidates.size() + workerCount - 1) / workerCount;
+    for (unsigned w = 0; w < workerCount; w++) {
+        size_t begin = static_cast<size_t>(w) * chunk;
+        size_t end = std::min(candidates.size(), begin + chunk);
+        if (begin >= end) continue;
+
+        workers.emplace_back([&candidates, begin, end, &perWorker, w]() {
+            auto& out = perWorker[w];
+            for (size_t i = begin; i < end; i++) {
+                if (ProcessExists(candidates[i])) out.push_back(candidates[i]);
+            }
+        });
     }
+    for (auto& t : workers) t.join();
+
+    for (auto& out : perWorker) outLive.insert(out.begin(), out.end());
 }
 
 } // namespace
@@ -265,12 +307,12 @@ CollectionResult CollectOnePass(const CollectionOptions& options) {
     auto& snap = result.snapshot;
     auto& diag = result.diag;
 
-    diag.enumProcOk = QueryViaEnumProcesses(snap.enumProc, result.names);
+    diag.enumProcOk = QueryViaEnumProcesses(snap.enumProc);
     diag.toolhelpOk = QueryViaToolhelp(snap.toolhelp, result.names);
     diag.ntQsiOk = QueryViaNtQsi(snap.ntQsi, result.names);
 
     if (!options.skipBruteforce) {
-        BruteforceLivePids(options.pidMin, options.pidMax, snap.live);
+        BruteforceLivePids(options.pidMin, options.pidMax, options.pidStep, options.threads, snap.live);
     }
 
     // Re-query the three enumeration APIs after the (comparatively slow)
@@ -278,7 +320,7 @@ CollectionResult CollectOnePass(const CollectionOptions& options) {
     // or exited mid-sweep isn't mistaken for a hidden one.
     std::set<Pid> enumProc2, toolhelp2, ntQsi2;
     std::map<Pid, std::string> names2;
-    QueryViaEnumProcesses(enumProc2, names2);
+    QueryViaEnumProcesses(enumProc2);
     QueryViaToolhelp(toolhelp2, names2);
     QueryViaNtQsi(ntQsi2, names2);
     snap.enumProc.insert(enumProc2.begin(), enumProc2.end());

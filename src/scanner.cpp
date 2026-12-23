@@ -19,6 +19,12 @@ ScanResult RunScan(const ScanOptions& options) {
     result.summary.windowCount = pass1.snapshot.windowOwners.size();
     result.summary.bruteforceCount = pass1.snapshot.live.size();
 
+    result.summary.enumProcOk = pass1.diag.enumProcOk;
+    result.summary.toolhelpOk = pass1.diag.toolhelpOk;
+    result.summary.ntQsiOk = pass1.diag.ntQsiOk;
+    result.summary.handleTableOk = pass1.diag.handleTableOk;
+    result.summary.windowsOk = pass1.diag.windowsOk;
+
     result.summary.anySourceWorked =
         pass1.diag.enumProcOk || pass1.diag.toolhelpOk || pass1.diag.ntQsiOk ||
         pass1.diag.windowsOk || !pass1.snapshot.live.empty();

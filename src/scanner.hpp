@@ -21,6 +21,17 @@ struct ScanSummary {
     size_t bruteforceCount = 0;
     long long elapsedMs = 0;
     bool anySourceWorked = true;
+
+    // Per-channel health (from the first pass). A channel can legitimately
+    // be unavailable - e.g. the handle table needs elevation for full
+    // visibility - without the whole scan failing; surfacing this instead
+    // of staying silent is what lets a user tell "found nothing hidden"
+    // apart from "half the channels couldn't even run".
+    bool enumProcOk = true;
+    bool toolhelpOk = true;
+    bool ntQsiOk = true;
+    bool handleTableOk = true;
+    bool windowsOk = true;
 };
 
 struct NamedHit {

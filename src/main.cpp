@@ -2,8 +2,6 @@
 #include "collectors.hpp"
 #include "scanner.hpp"
 
-#include <windows.h>
-
 #include <cstdio>
 #include <fstream>
 #include <io.h>
@@ -69,6 +67,12 @@ int main(int argc, char** argv) {
 
     std::printf("[+] Scanning...\n");
     ScanResult result = RunScan(opts.scan);
+
+    if (!result.summary.enumProcOk) std::printf("[!] EnumProcesses channel unavailable.\n");
+    if (!result.summary.toolhelpOk) std::printf("[!] Toolhelp32 channel unavailable.\n");
+    if (!result.summary.ntQsiOk) std::printf("[!] NtQuerySystemInformation channel unavailable - native process list and handle table are degraded.\n");
+    if (!result.summary.handleTableOk) std::printf("[!] Handle-table channel unavailable.\n");
+    if (!result.summary.windowsOk) std::printf("[!] EnumWindows channel unavailable.\n");
 
     PrintReport(result);
 

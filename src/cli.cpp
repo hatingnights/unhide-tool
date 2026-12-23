@@ -78,6 +78,28 @@ CliOptions ParseArgs(int argc, char** argv) {
             }
             opts.scan.collection.pidMax = static_cast<Pid>(n);
             i++;
+        } else if (arg == "--pid-step") {
+            auto value = needValue(i, "--pid-step");
+            if (!value) break;
+            unsigned long n = 0;
+            if (!ParseUInt(*value, n)) {
+                opts.parseError = true;
+                opts.parseErrorMessage = "--pid-step expects a non-negative integer, got '" + *value + "'";
+                break;
+            }
+            opts.scan.collection.pidStep = static_cast<Pid>(n);
+            i++;
+        } else if (arg == "--threads") {
+            auto value = needValue(i, "--threads");
+            if (!value) break;
+            unsigned long n = 0;
+            if (!ParseUInt(*value, n)) {
+                opts.parseError = true;
+                opts.parseErrorMessage = "--threads expects a non-negative integer, got '" + *value + "'";
+                break;
+            }
+            opts.scan.collection.threads = static_cast<unsigned>(n);
+            i++;
         } else {
             opts.parseError = true;
             opts.parseErrorMessage = "unknown option '" + arg + "'";
@@ -101,6 +123,9 @@ std::string HelpText() {
         "  --delay-ms <n>          Gap between the two scan passes, in ms (default 150)\n"
         "  --pid-min <n>           Lowest PID probed by the bruteforce channel (default 8)\n"
         "  --pid-max <n>           Highest PID probed by the bruteforce channel (default 65535)\n"
+        "  --pid-step <n>          Stride between probed PIDs (default 4 - Windows PIDs are\n"
+        "                          always multiples of 4; use 1 to probe every integer)\n"
+        "  --threads <n>           Worker threads for the bruteforce sweep (default: auto)\n"
         "  --skip-bruteforce       Skip the OpenProcess PID-sweep channel (faster, less thorough)\n"
         "  --no-pause              Don't wait for a keypress before exiting\n"
         "\n"
@@ -157,7 +182,12 @@ std::string ToJson(const ScanResult& result) {
     os << "    \"windowCount\": " << result.summary.windowCount << ",\n";
     os << "    \"bruteforceCount\": " << result.summary.bruteforceCount << ",\n";
     os << "    \"elapsedMs\": " << result.summary.elapsedMs << ",\n";
-    os << "    \"anySourceWorked\": " << (result.summary.anySourceWorked ? "true" : "false") << "\n";
+    os << "    \"anySourceWorked\": " << (result.summary.anySourceWorked ? "true" : "false") << ",\n";
+    os << "    \"enumProcOk\": " << (result.summary.enumProcOk ? "true" : "false") << ",\n";
+    os << "    \"toolhelpOk\": " << (result.summary.toolhelpOk ? "true" : "false") << ",\n";
+    os << "    \"ntQsiOk\": " << (result.summary.ntQsiOk ? "true" : "false") << ",\n";
+    os << "    \"handleTableOk\": " << (result.summary.handleTableOk ? "true" : "false") << ",\n";
+    os << "    \"windowsOk\": " << (result.summary.windowsOk ? "true" : "false") << "\n";
     os << "  },\n";
     os << "  \"hits\": [";
     for (size_t i = 0; i < result.hits.size(); i++) {

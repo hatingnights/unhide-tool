@@ -7,10 +7,13 @@ endif()
 
 option(UNHIDE_BUILD_TESTS "Build unhide-tool unit tests" ON)
 
-# Pure classification logic - no Windows API dependency. Kept as its own
-# object library so the test binaries don't need to link the Windows-only
-# collectors/CLI code at all.
-add_library(unhide_analysis OBJECT src/analysis.cpp)
+set(THREADS_PREFER_PTHREAD_FLAG ON)
+find_package(Threads REQUIRED)
+
+# Pure classification logic and PID-range generation - no Windows API
+# dependency. Kept as its own object library so the test binaries don't
+# need to link the Windows-only collectors/CLI code at all.
+add_library(unhide_analysis OBJECT src/analysis.cpp src/pid_range.cpp)
 target_include_directories(unhide_analysis PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
 )
@@ -31,7 +34,7 @@ target_include_directories(unhide_core PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>
 )
 target_compile_features(unhide_core PUBLIC cxx_std_17)
-target_link_libraries(unhide_core PUBLIC psapi.lib user32.lib advapi32.lib)
+target_link_libraries(unhide_core PUBLIC psapi.lib user32.lib advapi32.lib Threads::Threads)
 
 add_executable(unhide-tool src/main.cpp)
 target_link_libraries(unhide-tool PRIVATE unhide_analysis unhide_cli unhide_core)
@@ -58,4 +61,8 @@ if(UNHIDE_BUILD_TESTS)
     add_executable(test_cli tests/test_cli.cpp)
     target_link_libraries(test_cli PRIVATE unhide_cli unhide_analysis)
     add_test(NAME test_cli COMMAND test_cli)
+
+    add_executable(test_pid_range tests/test_pid_range.cpp)
+    target_link_libraries(test_pid_range PRIVATE unhide_analysis)
+    add_test(NAME test_pid_range COMMAND test_pid_range)
 endif()

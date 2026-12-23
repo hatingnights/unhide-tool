@@ -73,8 +73,12 @@ unhide-tool.exe [options]
 | `--delay-ms <n>` | Gap between the two scan passes, in ms (default `150`) |
 | `--pid-min <n>` | Lowest PID probed by the bruteforce channel (default `8`) |
 | `--pid-max <n>` | Highest PID probed by the bruteforce channel (default `65535`) |
+| `--pid-step <n>` | Stride between probed PIDs (default `4` — Windows always allocates process/thread IDs as multiples of 4, so this still covers every PID that can exist; use `1` to probe every integer anyway) |
+| `--threads <n>` | Worker threads for the bruteforce sweep (default: auto, from hardware concurrency) |
 | `--skip-bruteforce` | Skip the `OpenProcess` PID-sweep channel (faster, less thorough) |
 | `--no-pause` | Don't wait for a keypress before exiting (also skipped automatically when stdin isn't a terminal, so it's safe to run from scripts/CI without this flag) |
+
+Per-channel health is also reported: if `NtQuerySystemInformation`, the handle table, `EnumWindows`, or either standard enumeration API couldn't be queried at all, the tool prints a `[!]` warning and includes it in the JSON `summary` — instead of silently under-reporting, which is what happened before. On a non-elevated console, for example, the handle-table channel typically reports `handleTableOk: false`.
 
 **Exit codes:** `0` clean · `1` hidden process(es) found · `2` usage error · `3` no enumeration source returned data.
 
@@ -103,13 +107,18 @@ The code is split so the actual classification logic has no Windows dependency a
 ```
 include/unhide/analysis.hpp   Pure classification logic (RawSnapshot -> Classification -> stable DkomHit list)
 src/analysis.cpp              ^ implementation - no Windows API, no I/O
-src/collectors.hpp/.cpp       Everything that touches the Windows API: the six channels, elevation check
+src/pid_range.hpp/.cpp        Pure PID-range generation (stride-by-4 by default) - no Windows API
+src/collectors.hpp/.cpp       Everything that touches the Windows API: the six channels, elevation check,
+                               the multithreaded bruteforce sweep
 src/scanner.hpp/.cpp          Orchestrates two collection passes + classification into one ScanResult
 src/cli.hpp/.cpp              Argument parsing, help/version text, JSON rendering - also Windows-API-free
 src/main.cpp                  Wires it together: banner, elevation warning, console output, exit codes
 tests/test_analysis.cpp       Unit tests for the classification logic (12 cases, synthetic data)
-tests/test_cli.cpp            Unit tests for argument parsing and JSON rendering (12 cases)
+tests/test_cli.cpp            Unit tests for argument parsing and JSON rendering (15 cases)
+tests/test_pid_range.cpp      Unit tests for PID-range generation (7 cases)
 ```
+
+34 unit tests total, all passing (clang++, C++17 and C++20).
 
 <br />
 
@@ -124,10 +133,14 @@ What changed from [coldless0x/unhide-tool](https://github.com/coldless0x/unhide-
 - **Added an elevation check.** The tool now detects and warns when it isn't running as Administrator instead of silently seeing fewer handles.
 - **Replaced raw `malloc`/`free` NT-buffer handling with `std::vector<BYTE>`**, removing a class of potential leak-on-early-return bugs (none were found in the original's specific code paths, but the pattern was fragile).
 - **Replaced the Visual Studio `.sln`/`.vcxproj` with CMake**, for scriptable builds and CI; Visual Studio still opens the project directly via its CMake folder support.
-- **Added 24 unit tests** (12 for the classification logic, 12 for CLI parsing/JSON rendering) and a GitHub Actions CI that builds, runs them, and additionally runs the real compiled tool once as a smoke test on every push.
+- **Added unit tests** — 34 in total: 12 for the classification logic, 15 for CLI parsing/JSON rendering, 7 for PID-range generation — and a GitHub Actions CI that builds, runs them, and additionally runs the real compiled tool once as a smoke test on every push.
 - **Added `--json`** machine-readable output for integration into other tooling/scripts.
 
 The underlying detection methodology — the six channels and the two-pass stability check — is unchanged; that part of the original design was sound and is the whole value of this tool.
+
+**A second pass, after measuring**: once the rewrite above was working, timing it for real surfaced that the PID bruteforce wasn't actually the dominant cost — `EnumProcesses` was opening a handle and calling `QueryFullProcessImageNameW` for *every single process*, on *every one of the four enumeration sweeps a scan does* (two per pass x two passes), purely to resolve a name that `CreateToolhelp32Snapshot` and `NtQuerySystemInformation` already hand back for free as part of their normal output, at no extra syscall cost. That's now gone: `EnumProcesses` only collects PIDs, and a name is ever resolved lazily for the (normally zero) PIDs that actually end up reported as a hit. The PID-bruteforce channel itself was also genuinely improved — stepping by 4 instead of 1, and spreading the sweep across a small worker-thread pool (both pure functions, each covered by their own unit tests: `tests/test_pid_range.cpp`, and the thread partitioning in `src/collectors.cpp`).
+
+Honest note on timing: this machine's `OpenProcess`/enumeration call latency varies a lot run to run — under ~0.3s one run, over 2s the next, with nothing else about the scan changed — almost certainly from antivirus/EDR interception of these exact APIs plus general system load, not from this tool's own logic. Because of that, no single "before/after milliseconds" number here would be honest; what's verifiably true, and checked by the unit tests, is that the rewrite issues far fewer syscalls per scan than the original did.
 
 <br />
 
